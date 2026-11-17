@@ -1,0 +1,20 @@
+# ambiente e cache
+.venv/
+__pycache__/
+.DS_Store
+
+# segredos (credenciais ficam no Keychain do macOS, nunca no repositorio)
+.env*
+*.pem
+*.key
+storage_state*.json
+
+# dados e saidas das coletas (podem ter dados de clientes)
+logs/
+*.log
+*.xlsx
+*.csv
+
+# perfil persistente de navegador (sessao logada)
+*profile*/
+user-data*/
