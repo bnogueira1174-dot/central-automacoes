@@ -8,6 +8,7 @@ Uso:
 """
 import argparse
 import calendar
+import json
 import re
 import shutil
 import socket
@@ -334,7 +335,7 @@ def pendencias(caminho, ate):
 
 
 def feriados(ano):
-    """Feriados nacionais + Carnaval e Corpus Christi. Local/estadual: acrescentar aqui."""
+    """Feriados nacionais (com Sexta-feira Santa) + Carnaval e Corpus Christi. Local/estadual: acrescentar aqui."""
     a, b, c = ano % 19, ano // 100, ano % 100
     h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
     l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
@@ -415,6 +416,15 @@ def notificar(msg):
                     'display notification (item 1 of argv) with title "CAC Aliest"', "-e", "end run", msg])
 
 
+def registrar(falhas):
+    """Resultado da última rodada real, lido pelo painel. Simulação e login não contam."""
+    if "--dry-run" in sys.argv or "--login" in sys.argv:
+        return
+    LOGS.mkdir(exist_ok=True)
+    (LOGS / "ultima_rodada.json").write_text(json.dumps(
+        {"quando": datetime.now().isoformat(timespec="minutes"), "falhas": falhas}, ensure_ascii=False))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=date.fromisoformat,
@@ -442,6 +452,7 @@ def main():
         if not args.dry_run:
             fechar_mes(caminho, ref)
             notificar(f"Planilha já em dia até {ref:%d/%m}.")
+        registrar([])
         return
 
     por_dia = {}
@@ -495,6 +506,7 @@ def main():
     for dia, resultados in por_dia.items():
         for canal, v in resultados.items():
             print(f"{dia:%d/%m} {canal:13} {v or 'sem dados no dia (célula fica em branco)'}")
+    erros = [f"{d:%d/%m} {c}: {v}" for d, r in por_dia.items() for c, v in r.items() if isinstance(v, str)]
     falhas = [f"{d:%d/%m} {c}" for d, r in por_dia.items() for c, v in r.items() if isinstance(v, str)]
 
     if args.dry_run:
@@ -504,10 +516,20 @@ def main():
         print("AVISO:", aviso)
     print(f"\nPlanilha salva: {caminho}")
     fechar_mes(caminho, ref)
+    registrar(erros)
     dias_txt = ", ".join(f"{d:%d/%m}" for d in por_dia)
     notificar(f"Preenchido: {dias_txt}." + (f" Falhou: {'; '.join(falhas)}" if falhas else " Tudo OK."))
     sys.exit(1 if falhas else 0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (Exception, SystemExit) as e:
+        # erro fatal (planilha aberta/não encontrada, Chrome não abre): avisa em vez de morrer calado
+        if isinstance(e, SystemExit) and not isinstance(e.code, str):
+            raise
+        motivo = (str(e).splitlines() or [type(e).__name__])[0][:200]
+        registrar([motivo])
+        notificar(f"Coleta parou: {motivo}")
+        raise

@@ -1,0 +1,10 @@
+[server]
+address = "localhost"  # só este Mac; o painel envia dados ao CRM
+port = 8765
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
