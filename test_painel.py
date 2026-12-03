@@ -32,6 +32,7 @@ assert not repesca.util(date(2027, 4, 21))
 
 app = AppTest.from_file("painel.py", default_timeout=60).run()
 assert not app.exception, app.exception
-assert [s.value for s in app.subheader] == ["Coleta CAC", "Repesca", "Aba Lead"]
+assert [s.value for s in app.subheader] == ["Coleta CAC", "Repesca", "Aba Lead", "Contas por lead (EDRI e HSG)", "Atualização diária Edri", "Ajuste de atribuição no dashboard", "Dados financeiros"]
 assert next(b for b in app.button if b.label == "Enviar ao CRM").disabled
+assert all(b.disabled for b in app.button if b.label in ("Publicar", "Simular") and b.key == "ajuste_simular" or b.label == "Publicar")
 print("ok")
