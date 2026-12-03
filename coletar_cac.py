@@ -7,6 +7,7 @@ Uso:
   .venv/bin/python coletar_cac.py --data 2026-10-08 --force
 """
 import argparse
+import calendar
 import re
 import shutil
 import socket
@@ -15,9 +16,11 @@ import sys
 import time
 import traceback
 from datetime import date, datetime, timedelta
+from copy import copy
 from pathlib import Path
 
 import openpyxl
+from openpyxl.formula.translate import Translator
 from playwright.sync_api import sync_playwright
 
 PASTA_PLANILHA = Path.home() / "Desktop/Aliest"
@@ -185,7 +188,7 @@ def coletar_edri(page, alvo):
 
 def coletar_rcs(page, alvo):
     """Otima 360: mesma chamada AJAX que alimenta os cards do dashboard RCS.
-    Valor = Disparado + Não Entregues (bate com o histórico da planilha: 08/10 3055+115=3170)."""
+    Valor = só o card "Disparado" (card_total_entregue_lido); "Não Entregues" fica de fora."""
     page.goto(URL_RCS, wait_until="domcontentloaded")
     if page.locator("input[type=password]").count():
         conta, senha = credencial("aliest-otima")
@@ -214,7 +217,7 @@ def coletar_rcs(page, alvo):
         if j.get("campanhas") == []:
             return {}  # sem disparo no dia: célula fica em branco, como no histórico (fins de semana)
         raise RuntimeError(f"resposta inesperada da Otima: chaves {sorted(j)[:10]}")
-    return {"D": int(numero_br(j["card_total_entregue_lido"]) + numero_br(j["card_total_nao_entregues"]))}
+    return {"D": int(numero_br(j["card_total_entregue_lido"]))}
 
 
 PORTAIS = {
@@ -238,8 +241,77 @@ def achar_linha(ws, alvo, canal):
 CAMPOS = {"Rooster": "DIL", "Inbound Edri": "D", "HSG": "D", "RCS": "D"}
 
 
-def planilha_do_mes(d):
-    caminho = next(PASTA_PLANILHA.glob(f"BI_Aquisicao_Diario_{MESES[d.month - 1][:3]}*_{d.year}.xlsx"), None)
+def achar_planilha(d):
+    return next(PASTA_PLANILHA.glob(f"BI_Aquisicao_Diario_{MESES[d.month - 1][:3]}*_{d.year}.xlsx"), None)
+
+
+def criar_planilha_seguinte(origem):
+    """Espelho da planilha `origem` para o mês seguinte: datas novas, células de entrada vazias.
+    Vazio e não 0: a coleta entende célula vazia como pendente. Nunca sobrescreve um arquivo."""
+    wb = openpyxl.load_workbook(origem)
+    diario, repesca = wb["Diário"], wb["Repesca Diária"]
+    ultima = diario.cell(diario.max_row, 1).value
+    if not isinstance(ultima, datetime):
+        raise RuntimeError(f"{origem.name}: última linha da aba Diário não é uma data")
+    velho = ultima.date().replace(day=1)
+    novo = (velho + timedelta(days=32)).replace(day=1)
+    destino = origem.with_name(f"BI_Aquisicao_Diario_{MESES[novo.month - 1]}_{novo.year}.xlsx")
+    if destino.exists():
+        return destino
+    dias = calendar.monthrange(novo.year, novo.month)[1]
+    fins = {}
+    for ws, entradas in ((diario, "DIL"), (repesca, "B")):
+        por_dia, resto = divmod(ws.max_row - 3, ultima.day)
+        if resto or not por_dia:
+            raise RuntimeError(f"{origem.name}: aba {ws.title} fora do padrão (linhas por dia)")
+        antes, fim = ws.max_row, 3 + dias * por_dia
+        for r in range(antes + 1, fim + 1):  # mês mais longo: repete o bloco do último dia
+            for cel in ws[r - por_dia]:
+                nova = ws.cell(r, cel.column)
+                nova._style = copy(cel._style)
+                nova.comment = copy(cel.comment)
+                v = cel.value
+                if isinstance(v, str) and v.startswith("="):
+                    v = Translator(v, origin=cel.coordinate).translate_formula(nova.coordinate)
+                nova.value = v
+        if fim < antes:
+            ws.delete_rows(fim + 1, antes - fim)
+        for r in range(4, fim + 1):
+            ws.cell(r, 1).value = datetime(novo.year, novo.month, (r - 4) // por_dia + 1)
+            for c in entradas:
+                ws[f"{c}{r}"].value = None
+        fins[antes] = fim
+    for linha in wb["Resumo"].iter_rows():
+        for cel in linha:
+            if isinstance(cel.value, (int, float)):  # leads/contas digitados à mão
+                cel.value = None
+            elif isinstance(cel.value, str) and cel.value.startswith("="):  # intervalos $4:$127
+                cel.value = re.sub(r"\$(\d+)\b", lambda m: f"${fins.get(int(m[1]), int(m[1]))}", cel.value)
+    nome_velho, nome_novo = MESES[velho.month - 1], MESES[novo.month - 1]
+    for ws in wb:  # títulos e instruções
+        for linha in ws.iter_rows():
+            for cel in linha:
+                if isinstance(cel.value, str) and not cel.value.startswith("="):
+                    cel.value = (cel.value.replace(f"{nome_velho}/{velho.year}", f"{nome_novo}/{novo.year}")
+                                 .replace(nome_velho, nome_novo))
+    wb.save(destino)
+    print(f"Planilha do mês seguinte criada: {destino}")
+    return destino
+
+
+def fechar_mes(caminho, ref):
+    """Se `ref` é o último dia do mês e já está todo preenchido, cria a planilha seguinte."""
+    if (ref + timedelta(days=1)).day == 1 and ref not in pendencias(caminho, ref):
+        criar_planilha_seguinte(caminho)
+
+
+def planilha_do_mes(d, criar=False):
+    caminho = achar_planilha(d)
+    if not caminho and criar:
+        # último dia do mês anterior ficou incompleto: cria assim mesmo para a coleta não parar
+        anterior = achar_planilha(d.replace(day=1) - timedelta(days=1))
+        if anterior:
+            caminho = criar_planilha_seguinte(anterior)
     if not caminho:
         raise SystemExit(f"Planilha de {MESES[d.month - 1]}/{d.year} não encontrada em {PASTA_PLANILHA}")
     return caminho
@@ -259,6 +331,26 @@ def pendencias(caminho, ate):
     completos = sorted(dias - falta.keys())
     corte = completos[-1] if completos else date.min
     return {d: cs for d, cs in falta.items() if d > corte}
+
+
+def feriados(ano):
+    """Feriados nacionais + Carnaval e Corpus Christi. Local/estadual: acrescentar aqui."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    pascoa = date(ano, (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1)
+    fixos = [(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)]
+    return ({date(ano, mes, dia) for mes, dia in fixos}
+            | {pascoa + timedelta(days=n) for n in (-48, -47, -2, 60)})
+
+
+def filtrar_dias(falta, hoje):
+    """Normalmente só o dia anterior. Segunda ou dia seguinte a feriado: tudo desde o último dia completo."""
+    vespera = hoje - timedelta(days=1)
+    if hoje.weekday() == 0 or vespera in feriados(vespera.year):
+        return falta
+    return {d: cs for d, cs in falta.items() if d == vespera}
 
 
 def gravar(caminho, por_dia, force):
@@ -285,7 +377,7 @@ def gravar(caminho, por_dia, force):
     if not mudou:
         return avisos + ["nada novo para gravar — arquivo não alterado"]
     LOGS.mkdir(exist_ok=True)
-    shutil.copy2(caminho, LOGS / f"{caminho.stem}_antes_{datetime.now():%Y%m%d_%H%M%S}.xlsx")
+    shutil.copy(caminho, LOGS / f"{caminho.stem}_antes_{datetime.now():%Y%m%d_%H%M%S}.xlsx")
     wb.save(caminho)
     return avisos
 
@@ -310,6 +402,14 @@ def esperar_internet(limite=120):
             time.sleep(5)
 
 
+def limpar_logs(dias=30):
+    """Apaga cópias de planilha, prints e erros em logs/ com mais de `dias` dias."""
+    limite = time.time() - dias * 86400
+    for f in LOGS.glob("*"):
+        if f.is_file() and f.name != "agendamento.log" and f.stat().st_mtime < limite:
+            f.unlink()
+
+
 def notificar(msg):
     subprocess.run(["osascript", "-e", "on run argv", "-e",
                     'display notification (item 1 of argv) with title "CAC Aliest"', "-e", "end run", msg])
@@ -318,7 +418,7 @@ def notificar(msg):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=date.fromisoformat,
-                    help="um dia específico; sem isso preenche todos os dias pendentes do mês até ontem")
+                    help="um dia específico; sem isso preenche ontem (segunda/pós-feriado: desde o último dia completo)")
     ap.add_argument("--planilha", type=Path)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="sobrescreve células já preenchidas")
@@ -327,17 +427,20 @@ def main():
     ap.add_argument("--so", choices=PORTAIS, action="append", help="roda só este(s) portal(is)")
     args = ap.parse_args()
 
+    if not args.dry_run:
+        limpar_logs()
     ref = args.data or ontem()
-    caminho = args.planilha or planilha_do_mes(ref)
+    caminho = args.planilha or planilha_do_mes(ref, criar=not (args.data or args.dry_run))
     if args.data:
         dias = {args.data: list(PORTAIS)}
     else:
-        dias = pendencias(caminho, ref)
+        dias = filtrar_dias(pendencias(caminho, ref), date.today())
     dias = {d: [c for c in cs if not args.so or c in args.so] for d, cs in sorted(dias.items())}
     dias = {d: cs for d, cs in dias.items() if cs}
     if not dias and not args.login:
         print(f"Nada pendente até {ref:%d/%m/%Y}.")
         if not args.dry_run:
+            fechar_mes(caminho, ref)
             notificar(f"Planilha já em dia até {ref:%d/%m}.")
         return
 
@@ -346,7 +449,10 @@ def main():
         ctx = abrir_contexto(p, headless=args.headless and not args.login)
         if args.login:
             for url in (URL_ROOSTER, URL_HSG, URL_EDRI, URL_RCS):
-                ctx.new_page().goto(url)
+                try:  # um portal lento não pode derrubar o login dos outros
+                    ctx.new_page().goto(url, wait_until="domcontentloaded")
+                except Exception:
+                    print(f"AVISO: {url} demorou a abrir — recarregue a aba se precisar")
             input("Faça login nos portais na janela aberta e pressione Enter aqui...")
             ctx.close()
             return
@@ -397,6 +503,7 @@ def main():
     for aviso in gravar(caminho, por_dia, args.force):
         print("AVISO:", aviso)
     print(f"\nPlanilha salva: {caminho}")
+    fechar_mes(caminho, ref)
     dias_txt = ", ".join(f"{d:%d/%m}" for d in por_dia)
     notificar(f"Preenchido: {dias_txt}." + (f" Falhou: {'; '.join(falhas)}" if falhas else " Tudo OK."))
     sys.exit(1 if falhas else 0)
