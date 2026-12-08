@@ -8,3 +8,17 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#F2C21A"
+backgroundColor = "#F8F8F6"
+secondaryBackgroundColor = "#FFFFFF"
+borderColor = "#E4E4E0"
+baseRadius = "0.6rem"
+
+[theme.sidebar]
+backgroundColor = "#111111"
+secondaryBackgroundColor = "#1E1E1E"
+textColor = "#E8E8E8"
+borderColor = "#2A2A2A"

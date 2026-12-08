@@ -5,6 +5,7 @@ Uso:
 Saída: sempre em ~/Downloads (sobrescreve os arquivos da rodada anterior).
 """
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import openpyxl
@@ -77,6 +78,45 @@ def main(entrada):
         print(f"{nome}: {len(linhas)} linhas{aviso}")
     print(f"\nSalvo em: {SAIDA}")
     return alertas
+
+
+# ---------- Tentativa de carimbo (lista para o Felipe; não muda os recortes acima) ----------
+FORA_DO_PERIODO = "LEAD FORA DO PERIODO DE AVALIACAO"
+COLS_CARIMBO = (COL_CNPJ, "STATUS_FINAL", "DT_CONTA_ABERTA", "NOME_CLIENTE", "CELULAR_RESPONSAVEL")
+
+
+def dois_dias_antes(hoje):
+    """Ontem e anteontem, dias corridos: conta também abre no fim de semana (conferido com a lista manual de 08/12)."""
+    return {hoje - timedelta(days=1), hoje - timedelta(days=2)}
+
+
+def tentativa_carimbo(linhas, idx, hoje):
+    """Fora do período, conta aberta ontem ou anteontem e sem NOME_CLIENTE.
+    Devolve [CNPJ com 14 dígitos (zero à esquerda devolvido), telefone], sem repetir CNPJ."""
+    dias, vistos, saida = dois_dias_antes(hoje), set(), []
+    for row in linhas:
+        v = lambda col: row[idx[col]] if idx[col] < len(row) else None  # linha curta: célula vazia no fim
+        aberta = v("DT_CONTA_ABERTA")
+        if (str(v("STATUS_FINAL") or "").strip().upper() != FORA_DO_PERIODO
+                or not hasattr(aberta, "date") or aberta.date() not in dias
+                or str(v("NOME_CLIENTE") or "").strip()):
+            continue
+        cnpj = str(cnpj_numero(v(COL_CNPJ))).strip().zfill(14)
+        if cnpj not in vistos:
+            vistos.add(cnpj)
+            saida.append([cnpj, str(v("CELULAR_RESPONSAVEL") or "").strip()])
+    return saida
+
+
+def carimbo_do_arquivo(arquivo, hoje):
+    """Lê o Analítico (caminho ou arquivo aberto) e devolve a lista da tentativa de carimbo."""
+    ws = openpyxl.load_workbook(arquivo, read_only=True).worksheets[0]
+    linhas = ws.iter_rows(values_only=True)
+    cab = [str(c).strip() if c is not None else "" for c in next(linhas, ())]
+    faltam = [c for c in COLS_CARIMBO if c not in cab]
+    if faltam:
+        raise ValueError(f"O arquivo não tem as colunas {', '.join(faltam)} na linha 1.")
+    return tentativa_carimbo(linhas, {c: cab.index(c) for c in COLS_CARIMBO}, hoje)
 
 
 if __name__ == "__main__":
