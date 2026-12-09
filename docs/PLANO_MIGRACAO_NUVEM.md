@@ -68,7 +68,7 @@ Custo total estimado: **US$ 12–15/mês**, mais um domínio caso ainda não exi
 ### Mudam mais (maior risco)
 
 **Coleta CAC (`coletar_cac.py`)**
-- O Chrome com perfil persistente (`chrome-profile`, `channel="chrome"`) vira Chromium headless, com o perfil num volume do servidor.
+- O Chromium do Playwright com perfil persistente (`chromium-profile`) roda headless, com o perfil num volume do servidor.
 - As senhas `aliest-edri` e `aliest-otima` saem do Keychain e viram segredos de ambiente.
 - As notificações por `osascript` viram e-mail ou mensagem: o painel já mostra o status, e um aviso só quando falhar basta.
 - O agendamento sai do launchd (06:00/08:00) e vira cron dentro do container.

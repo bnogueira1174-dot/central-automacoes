@@ -26,7 +26,9 @@ from openpyxl.formula.translate import Translator
 from playwright.sync_api import sync_playwright
 
 PASTA_PLANILHA = Path.home() / "Desktop/Aliest"
-PERFIL = Path.home() / ".aliest-automacao/chrome-profile"
+# Chromium do Playwright, não o Google Chrome: o Chrome 159 sem janela se fecha sozinho após ~30 s.
+# Perfil próprio porque o chrome-profile antigo já foi aberto por um Chrome mais novo.
+PERFIL = Path.home() / ".aliest-automacao/chromium-profile"
 LOGS = Path(__file__).parent / "logs"
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
          "agosto", "setembro", "outubro", "novembro", "dezembro"]
@@ -389,7 +391,7 @@ def gravar(caminho, por_dia, force):
 def abrir_contexto(p, headless):
     PERFIL.mkdir(parents=True, exist_ok=True)
     return p.chromium.launch_persistent_context(
-        str(PERFIL), channel="chrome", headless=headless, locale="pt-BR",
+        str(PERFIL), headless=headless, locale="pt-BR",
         ignore_default_args=["--enable-automation"],  # sem isso o Google recusa o login do Rooster
         viewport={"width": 1440, "height": 900})
 
