@@ -8,6 +8,7 @@ Uso:
 """
 import argparse
 import calendar
+import fcntl
 import json
 import re
 import shutil
@@ -436,6 +437,13 @@ def main():
     ap.add_argument("--login", action="store_true", help="abre os portais para logar manualmente")
     ap.add_argument("--so", choices=PORTAIS, action="append", help="roda só este(s) portal(is)")
     args = ap.parse_args()
+
+    # duas coletas no mesmo perfil do Chrome derrubam uma à outra ("browser has been closed")
+    trava = open(PERFIL.parent / "coleta.lock", "a")
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("Já tem uma coleta rodando (agendada ou pelo painel). Espere ela terminar e rode de novo.")
 
     if not args.dry_run:
         limpar_logs()
