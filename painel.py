@@ -42,7 +42,8 @@ def rodar(*args, limite=900):
         try:
             with open(saida, "w") as f:
                 r = subprocess.run([sys.executable, *args], cwd=AQUI, input="\n", stdout=f,
-                                   stderr=subprocess.STDOUT, text=True, timeout=limite, env=env)
+                                   stderr=subprocess.STDOUT, text=True, timeout=limite, env=env,
+                                   start_new_session=True)  # sinal para o grupo do filho não derruba o painel
         except subprocess.TimeoutExpired:
             return 1, f"Passou de {limite // 60} minutos e foi interrompido. Confira o resultado antes de repetir."
     return r.returncode, saida.read_text().strip()
